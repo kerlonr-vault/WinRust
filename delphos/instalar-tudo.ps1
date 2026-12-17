@@ -8,7 +8,7 @@ $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = 'Tls12'
 
 $oficial = 'https://github.com/Lemxy/WinRust/releases/download/v0.5.8/WinRust.exe'
-$barra = 'https://github.com/kerlonr/WinRust/releases/download/delphos-barra/topbar.exe'
+$barra = 'https://github.com/kerlonr/WinRust/releases/download/delphos-barra-2/topbar.exe'
 $componentes = 'rust-search', 'rtaskmgr-win32', 'topbar', 'wiztree', 'photoview', 'rust-settings'
 $tmp = "$env:LOCALAPPDATA\winrust-delphos"
 $hashes = @{}
