@@ -1,3 +1,5 @@
+> **Fork Delphos:** este repositório traz a barra do WinRust no visual Delphos, com os apps da Microsoft Store e WinUI abrindo normalmente com ela ativa. Instalação: [`WinRust-Delphos-Setup.exe`](https://github.com/kerlonr-vault/WinRust/releases/latest) · detalhes em [delphos/LEIAME.md](delphos/LEIAME.md). O restante deste arquivo é o README do WinRust original.
+
 <p align="center"><img src="assets/logo.svg" alt="WinRust" width="160"></p>
 
 # WinRust
