@@ -23,6 +23,10 @@ pub(crate) struct Backdrop {
 pub(crate) struct Slab {
     pub r: RECT,
     pub rad: f32,
+    /// Liquid Glass: how far in from the edge the backdrop bends, px (0 = flat frosted glass, no lens and no light).
+    pub lens: f32,
+    /// A soft light under the pointer: its x in the picture and its strength 0..1.
+    pub light: (f32, f32),
 }
 
 /// An off-screen 32-bit bitmap whose pixels can be read and written.
@@ -256,9 +260,33 @@ unsafe fn wallpaper(x: i32, y: i32, w: i32, h: i32) -> Option<Backdrop> {
         }
         GdipDisposeImage(img as *mut GpImage);
     }
-    let px = frost(d.pixels(), w as usize, h as usize, pal().bg, strength(), 0.25); // the wallpaper has its own colour
+    let px = if line_icons() {
+        clear(d.pixels(), pal().bg, liquid_tone(i18n::style::bar_opacity())) // Liquid Glass: see-through, bent at the edges
+    } else {
+        frost(d.pixels(), w as usize, h as usize, pal().bg, strength(), 0.25) // the wallpaper has its own colour
+    };
     d.free();
     Some(Backdrop { x, y, w, h, px })
+}
+
+/// The Liquid Glass backdrop: the wallpaper kept sharp (the lens at the edges bends it), only toned toward the bar's colour by
+/// `k`, its light parts held down a little so light text stays readable on it.
+fn clear(src: &[u32], tint: u32, k: f32) -> Vec<u32> {
+    let t = swap(tint);
+    let t = [(t >> 16 & 255) as f32, (t >> 8 & 255) as f32, (t & 255) as f32];
+    src.iter()
+        .map(|&p| {
+            let c = [(p >> 16 & 255) as f32, (p >> 8 & 255) as f32, (p & 255) as f32];
+            let hold = 1.0 - 0.3 * (0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2]) / 255.0;
+            let v: Vec<u32> = (0..3).map(|i| (c[i] * hold + (t[i] - c[i] * hold) * k).clamp(0.0, 255.0) as u32).collect();
+            v[0] << 16 | v[1] << 8 | v[2]
+        })
+        .collect()
+}
+
+/// How much the Liquid Glass tones its backdrop: almost clear at the lowest opacity (30 %), smoky at 100 %.
+fn liquid_tone(opacity: u8) -> f32 {
+    0.06 + 0.6 * (opacity as f32 - 30.0).clamp(0.0, 70.0) / 70.0
 }
 
 /// The bar's transparency setting as the alpha of its glass: 100 % = solid glass, 30 % (the lowest) = only the wallpaper.
@@ -274,7 +302,9 @@ pub(crate) unsafe fn compose_bar(d: &Dib, slab: Slab) {
         let made = wallpaper(0, y, d.w, d.h).map(|b| (key, b));
         BAR_GLASS.set(made);
     }
-    BAR_GLASS.with_borrow(|g| compose(d, g.as_ref().map(|g| &g.1), 0, y, slab, glass_alpha(i18n::style::bar_opacity())));
+    // Liquid Glass always shows its backdrop (it is what the lens bends): the opacity setting tones it instead (`liquid_tone`)
+    let glass = if slab.lens > 0.0 { 255 } else { glass_alpha(i18n::style::bar_opacity()) };
+    BAR_GLASS.with_borrow(|g| compose(d, g.as_ref().map(|g| &g.1), 0, y, slab, glass));
 }
 
 /// Turns a picture painted on the flat background colour into a glass slab at screen position (x, y): the background becomes
@@ -285,11 +315,16 @@ pub(crate) unsafe fn compose(d: &Dib, back: Option<&Backdrop>, x: i32, y: i32, s
     let (w, h) = (d.w as usize, d.h as usize);
     let (l, t, rr, b) = (slab.r.left as f32, slab.r.top as f32, slab.r.right as f32, slab.r.bottom as f32);
     let sheen_h = ((b - t) * 0.5).max(1.0);
+    let liquid = slab.lens > 0.0;
+    let (lx, ls) = slab.light;
+    let reach = (b - t) * 1.3; // the pointer's light: about as wide as the bar is tall, on each side
     let px = d.pixels();
     for (j, row) in px.chunks_exact_mut(w).enumerate().take(h) {
         let fy = j as f32 + 0.5;
+        let down = ((fy - t) / (b - t)).clamp(0.0, 1.0);
         let sheen = (255.0 * 0.05 * (1.0 - (fy - t) / sheen_h).clamp(0.0, 1.0)) as u32;
-        let rim = 255.0 * (0.30 - 0.20 * ((fy - t) / (b - t)).clamp(0.0, 1.0));
+        // the rim catches the light from above: Liquid Glass has a bright specular top edge, a dimmer one below
+        let rim = 255.0 * if liquid { 0.62 - 0.44 * down } else { 0.30 - 0.20 * down };
         let near_row = fy < t + slab.rad || fy > b - slab.rad;
         let line = back.and_then(|g| {
             let gy = (y + j as i32 - g.y).clamp(0, g.h - 1);
@@ -297,11 +332,36 @@ pub(crate) unsafe fn compose(d: &Dib, back: Option<&Backdrop>, x: i32, y: i32, s
         });
         for (i, p) in row.iter_mut().enumerate() {
             let fx = i as f32 + 0.5;
-            let base = match line {
+            let mut base = match line {
                 Some((s, off)) => s[(i as i32 + off).clamp(0, s.len() as i32 - 1) as usize],
                 None => key,
             } | 0xFF00_0000;
-            let mut c = laid(layer(*p & 0xFF_FFFF, key), lighten(base, sheen), glass);
+            let mut lit = 0.0; // inner highlight just inside the edge (Liquid Glass)
+            if liquid {
+                // the lens: near the edge the glass shows what lies further in, bent toward the edge like a thick drop
+                let r = slab.rad.max(slab.lens);
+                let (qx, qy) = (fx.clamp(l + r, rr - r), fy.clamp(t + r, b - r));
+                let (vx, vy) = (fx - qx, fy - qy);
+                let len = (vx * vx + vy * vy).sqrt();
+                let inside = r - len; // distance to the edge
+                if len > 0.001 && inside < slab.lens && inside > -1.0 {
+                    let s = (1.0 - inside.max(0.0) / slab.lens).powi(2);
+                    let push = s * slab.lens * 0.35; // at most ~3x stretch at the very edge: more smears the wallpaper into streaks
+                    if let Some(g) = back {
+                        let sx = (x + (fx - vx / len * push) as i32 - g.x).clamp(0, g.w - 1);
+                        let sy = (y + (fy - vy / len * push) as i32 - g.y).clamp(0, g.h - 1);
+                        base = g.px.get((sy * g.w + sx) as usize).copied().unwrap_or(base) | 0xFF00_0000;
+                    }
+                    lit = 255.0 * 0.16 * s * (1.0 - down);
+                }
+            }
+            let mut c = laid(layer(*p & 0xFF_FFFF, key), lighten(base, sheen + lit as u32), glass);
+            // the pointer's light: a soft glow under it, stronger toward the bottom, and a brighter rim where it is
+            let near = if ls > 0.0 && (fx - lx).abs() < 3.0 * reach { ls * (-((fx - lx) / reach).powi(2)).exp() } else { 0.0 };
+            if near > 0.004 {
+                c = lighten(c, (255.0 * 0.14 * near * (0.35 + 0.65 * down)) as u32);
+            }
+            let rim = rim * (1.0 + 1.6 * near);
             // only the pixels at an edge need the distance to it
             if near_row || fx < l + slab.rad || fx > rr - slab.rad {
                 let (cx, cy) = (fx.clamp(l + slab.rad, rr - slab.rad), fy.clamp(t + slab.rad, b - slab.rad));
@@ -309,7 +369,7 @@ pub(crate) unsafe fn compose(d: &Dib, back: Option<&Backdrop>, x: i32, y: i32, s
                 let dist = if dist >= slab.rad { slab.rad.min(fx - l).min(rr - fx).min(fy - t).min(b - fy) } else { dist };
                 let cover = (dist + 0.5).clamp(0.0, 1.0);
                 let edge = (1.0 - (dist - 0.5).abs()).clamp(0.0, 1.0);
-                c = lighten(c, scale((rim * edge) as u32, glass));
+                c = lighten(c, scale((rim * edge).min(255.0) as u32, glass));
                 let a = (cover * 255.0) as u32;
                 c = scale(c >> 24, a) << 24 | scale(c >> 16 & 255, a) << 16 | scale(c >> 8 & 255, a) << 8 | scale(c & 255, a);
             }

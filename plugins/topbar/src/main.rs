@@ -268,6 +268,8 @@ thread_local! {
     static CLK: RefCell<(String, u64)> = const { RefCell::new((String::new(), 0)) }; // the time shown and when it changed
     static FHOT: Cell<i32> = const { Cell::new(-1) };
     static HOT: Cell<i32> = const { Cell::new(NONE) };
+    static PTR: Cell<(i32, bool)> = const { Cell::new((0, false)) }; // pointer x on the Delphos bar and whether it is on it (the light follows it)
+    static BOUNCE: RefCell<HashMap<i32, (bool, u64)>> = RefCell::new(HashMap::new()); // per button: hovered?, since when
     static NLEFT: Cell<i32> = const { Cell::new(0) }; // buttons left of Start (Delphos): BTNS[1..=NLEFT]
     static PLACES: RefCell<Option<order::Order>> = const { RefCell::new(None) };
     static WIN_BTN: RefCell<HashMap<usize, String>> = RefCell::new(HashMap::new()); // window -> id of its button
@@ -317,6 +319,9 @@ fn float_gap() -> i32 {
 fn side_gap() -> i32 {
     if airy() { sc(8) } else { 0 }
 }
+/// Liquid Glass: how far in from the bar's edge its glass bends the wallpaper, logical px.
+const LENS: i32 = 9;
+const LIGHT_KEY: i32 = 4220; // hv key: the pointer's light on the bar
 /// Corner radius of the Delphos bar, and the space between its edge and what is inside, logical px.
 const BAR_RAD: i32 = 16;
 const BAR_PAD: i32 = 5;
@@ -1829,13 +1834,47 @@ fn hit_at(x: i32, l: &Layout) -> i32 {
 fn mix(a: u32, b: u32, t: f32) -> u32 {
     let ch = |s: u32| {
         let (x, y) = (((a >> s) & 255) as f32, ((b >> s) & 255) as f32);
-        (x + (y - x) * t) as u32
+        (x + (y - x) * t).clamp(0.0, 255.0) as u32 // a spring's overshoot (t a bit over 1) must not spill into the next channel
     };
     ch(0) | ch(8) << 8 | ch(16) << 16
 }
 
 fn ease(t: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
+}
+
+/// A spring settling from 0 to 1 over t = 0..1: it overshoots by about 9 %, swings back once and comes to rest at 1.
+fn spring(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    1.0 - (-6.0 * t).exp() * (2.5 * std::f32::consts::PI * t).cos()
+}
+
+/// The Delphos hover lift of button `key`, 0..~1.09: springs up when the pointer arrives, eases down when it leaves.
+unsafe fn bounce(key: i32, on: bool) -> f32 {
+    let now = now_ms();
+    let t0 = BOUNCE.with_borrow_mut(|m| {
+        let e = m.entry(key).or_insert((false, 0));
+        if e.0 != on {
+            *e = (on, now);
+        }
+        e.1
+    });
+    let t = now.saturating_sub(t0) as f32 / if on { 520.0 } else { 200.0 };
+    if t < 1.0 {
+        BUSY.set(true);
+    }
+    if on { spring(t) } else { 1.0 - ease(t.min(1.0)) }
+}
+
+/// The press of `key` as a squeeze that springs back: 1 at the click, then 0 with one small swing past it.
+unsafe fn press_spring(key: i32) -> f32 {
+    let (k, t0) = PRESS.get();
+    let t = now_ms().saturating_sub(t0) as f32 / 420.0;
+    if k != key || t >= 1.0 {
+        return 0.0;
+    }
+    BUSY.set(true);
+    1.0 - spring(t)
 }
 
 unsafe fn now_ms() -> u64 {
@@ -1904,7 +1943,9 @@ unsafe fn launch_hop(p: usize, up: bool) -> f32 {
         return 0.0;
     }
     BUSY.set(true);
-    (age as f32 / 500.0 * std::f32::consts::PI).sin().abs() * sc(5) as f32
+    // a hop every 0.6 s while the app starts, each a little lower (like an icon bouncing on a desk)
+    let damp = 1.0 - 0.12 * (age as f32 / 600.0).floor().min(5.0);
+    (age as f32 / 600.0 * std::f32::consts::PI).sin().abs() * sc(8) as f32 * damp
 }
 
 /// Rounded highlight that fades in and out; `from` is the colour it sits on. A click also flashes it in the accent colour.
@@ -2612,9 +2653,12 @@ unsafe fn paint(hwnd: HWND) {
             // squeezes on click, grows in when new, lifts a pixel on hover
             let isz = (icon_px().min(l.bw - sc(6)) as f32 * (1.0 - 0.18 * tp) * (0.55 + 0.45 * appear(key))) as i32;
             let lift = if line_icons() { b.pin.map_or(0.0, |p| launch_hop(p, !b.wins.is_empty())) } else { sc(1) as f32 * th };
+            // Delphos: the icon springs up a little under the pointer, a new one rises into place
+            let (pop, rise) = if line_icons() { (bounce(i as i32, hot == i as i32 || held.is_some()), (1.0 - appear(key)).max(0.0)) } else { (0.0, 0.0) };
+            let lift = lift + pop * sc(3) as f32 - rise * sc(12) as f32;
             if !ic.is_null() {
                 if glassy.is_some() {
-                    let k = icon_px().min(l.bw - sc(6)) as f32 * (1.0 - 0.08 * tp) * (0.55 + 0.45 * appear(key));
+                    let k = icon_px().min(l.bw - sc(6)) as f32 * (1.0 + 0.07 * pop) * (1.0 - 0.16 * press_spring(i as i32)) * (0.55 + 0.45 * appear(key));
                     icons.push((ic, x as f32 + l.bw as f32 / 2.0, (top + bot) as f32 / 2.0 - lift, k)); // after the glass: it would take an icon's dark parts for a thin layer
                 } else {
                     DrawIconEx(dc, x + (l.bw - isz) / 2, mid - isz / 2 - sc(2) - lift as i32, ic, isz, isz, 0, null_mut(), DI_NORMAL);
@@ -2752,7 +2796,9 @@ unsafe fn paint(hwnd: HWND) {
         let slab = RECT { left: side_gap(), top: 0, right: cr.right - side_gap(), bottom: h - float_gap() };
         // an icon without a smooth copy is painted on the key colour, like the rest
         icons.iter().filter(|i| !is_smooth(i.0)).for_each(|&(ic, x, y, k)| app_icon(d.dc, ic, x, y, k));
-        glass::compose_bar(&d, glass::Slab { r: slab, rad: sc(BAR_RAD) as f32 });
+        let (px, on) = PTR.get();
+        let light = (px as f32, hv(LIGHT_KEY, on && HOT.get() != NONE));
+        glass::compose_bar(&d, glass::Slab { r: slab, rad: sc(BAR_RAD) as f32, lens: sc(LENS) as f32, light });
         for &(ic, x, y, k) in &icons {
             d.icon(ic, x, y, k);
         }
@@ -3609,6 +3655,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             let h = hit(hwnd, (lp & 0xffff) as i16 as i32, (lp >> 16) as i16 as i32);
             let mut tme = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
             TrackMouseEvent(&mut tme);
+            if airy() {
+                PTR.set(((lp & 0xffff) as i16 as i32, true));
+                InvalidateRect(hwnd, null(), 0); // the light follows the pointer
+            }
             let near = ((lp & 0xffff) as i16 as i32) < sc(180);
             if GEAR_NEAR.replace(near) != near {
                 InvalidateRect(hwnd, null(), 0);
@@ -3626,6 +3676,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_MOUSELEAVE => {
             hide_tip(hwnd);
+            PTR.set((PTR.get().0, false));
             GEAR_NEAR.set(false);
             HOT.set(-1);
             InvalidateRect(hwnd, null(), 0);
@@ -3756,16 +3807,25 @@ unsafe fn preview_bar() {
             let x = (l & 0xffff) as i16 as i32;
             HOT.set(hit(h, x, (l >> 16) as i16 as i32));
             GEAR_NEAR.set(x < sc(180));
+            PTR.set((x, true));
             InvalidateRect(h, null(), 0);
         }
         DefWindowProcW(h, m, w, l)
     }
     load_pins();
     refresh_buttons();
+    // for screenshots: TOPBAR_PTR=x puts the pointer at x on the bar; TOPBAR_AT_REST=1 shows it in its own place (its glass
+    // is cut from the wallpaper there), not three bar heights up
+    let ptr: Option<i32> = std::env::var("TOPBAR_PTR").ok().and_then(|v| v.parse().ok());
+    let y = if std::env::var_os("TOPBAR_AT_REST").is_some() { bar_top() } else { GetSystemMetrics(SM_CYSCREEN) - 3 * bar_h() };
     let class = wide("topbar_previewbar");
     let hi = GetModuleHandleW(null());
     RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(proc), hInstance: hi, lpszClassName: class.as_ptr(), ..zeroed() });
-    let h = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_LAYERED, class.as_ptr(), null(), WS_POPUP, 0, GetSystemMetrics(SM_CYSCREEN) - 3 * bar_h(), GetSystemMetrics(SM_CXSCREEN), bar_h(), null_mut(), null_mut(), hi, null());
+    let h = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_LAYERED, class.as_ptr(), null(), WS_POPUP, 0, y, GetSystemMetrics(SM_CXSCREEN), bar_h(), null_mut(), null_mut(), hi, null());
+    if let Some(x) = ptr {
+        PTR.set((x, true));
+        HOT.set(hit(h, x, bar_h() / 2));
+    }
     apply_opacity(h);
     ShowWindow(h, SW_SHOWNOACTIVATE);
     RedrawWindow(h, null(), null_mut(), RDW_INVALIDATE | RDW_UPDATENOW);
@@ -4224,6 +4284,23 @@ mod tests {
 
 #[cfg(test)]
 mod env_tests {
+    #[test]
+    fn spring_overshoots_once_and_rests_at_one() {
+        use super::spring;
+        assert_eq!(spring(0.0), 0.0);
+        assert!((spring(1.0) - 1.0).abs() < 0.01, "at rest by the end");
+        let peak = (0..=100).map(|i| spring(i as f32 / 100.0)).fold(0.0, f32::max);
+        assert!(peak > 1.05 && peak < 1.15, "a small overshoot: {peak}");
+        assert_eq!(spring(2.0), spring(1.0), "held at rest after the end");
+    }
+
+    #[test]
+    fn mix_stays_in_range_past_one() {
+        let c = super::mix(0x00_10_20_30, 0x00_F0_F0_F0, 1.2);
+        assert!(c & 0xFF00_0000 == 0, "nothing spilled past the blue channel: {c:08x}");
+        assert_eq!(c & 0xFF, 0xF0.max(c & 0xFF).min(0xFF));
+    }
+
     #[test]
     fn expands_known_variables_only() {
         let windir = std::env::var("windir").unwrap();

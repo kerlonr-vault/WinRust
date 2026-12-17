@@ -1075,11 +1075,14 @@ unsafe fn anim_step(hw: HWND) {
             kill_ghost();
         }
     } else if hw == FH.get() {
-        let t = (now.saturating_sub(T0.get()) as f32 / if line_icons() { 320.0 } else { 220.0 }).min(1.0);
+        let t = (now.saturating_sub(T0.get()) as f32 / if line_icons() { 480.0 } else { 220.0 }).min(1.0);
         let p = 1.0 - (1.0 - t).powi(if line_icons() { 5 } else { 3 });
+        // Delphos: the panel springs into place (a touch past it, then back); it is opaque by the first third
+        let lift = if line_icons() { spring(t) } else { p };
         let (x, y) = FIN.get();
-        let y = y + ((1.0 - p) * sc(if line_icons() { 24 } else { 14 }) as f32) as i32;
+        let y = y + ((1.0 - lift) * sc(if line_icons() { 28 } else { 14 }) as f32) as i32;
         if line_icons() {
+            let p = (t * 3.0).min(1.0);
             ALPHA.set((p * 255.0) as u8);
             crate::glass::fade(hw, x, y, ALPHA.get());
         } else {
@@ -1706,11 +1709,11 @@ unsafe fn rise(n: i32) -> f32 {
     if !line_icons() {
         return 1.0;
     }
-    let t = ((now_ms().saturating_sub(T0.get()) as f32 - 28.0 * n as f32) / 300.0).clamp(0.0, 1.0);
+    let t = ((now_ms().saturating_sub(T0.get()) as f32 - 28.0 * n as f32) / 420.0).clamp(0.0, 1.0);
     if t < 1.0 {
         BUSY.set(true);
     }
-    1.0 - (1.0 - t).powi(4)
+    spring(t) // each part springs in, a little past its place and back
 }
 
 /// `rc` as far below its place as progress `t` leaves it.
@@ -2522,7 +2525,7 @@ unsafe fn paint(hw: HWND, k: Kind) {
     if let Some(d) = &glassy {
         let mut wr: RECT = zeroed();
         GetWindowRect(hw, &mut wr);
-        BACKDROP.with_borrow(|b| crate::glass::compose(d, b.as_ref(), wr.left, wr.top, crate::glass::Slab { r: cr, rad: sc(panel_rad(k)) as f32 }, 255));
+        BACKDROP.with_borrow(|b| crate::glass::compose(d, b.as_ref(), wr.left, wr.top, crate::glass::Slab { r: cr, rad: sc(panel_rad(k)) as f32, lens: 0.0, light: (0.0, 0.0) }, 255));
         for (ic, x, y, k) in ICO.take() {
             app_icon(d.dc, ic, x, y, k);
             d.solid(RECT { left: (x - k / 2.0) as i32 - 1, top: (y - k / 2.0) as i32 - 1, right: (x + k / 2.0) as i32 + 2, bottom: (y + k / 2.0) as i32 + 2 });
