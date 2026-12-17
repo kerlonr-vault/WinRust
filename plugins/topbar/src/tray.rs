@@ -12,6 +12,20 @@ pub(crate) unsafe fn find_other(class: &str) -> HWND {
     }
 }
 
+/// ITaskbarList::HrInit reads "TaskbandHWND" off the first Shell_TrayWnd, which is our host: without explorer's value there
+/// it fails with E_NOTIMPL, and apps that set taskbar/Alt+Tab state crash at launch (Muse, WinUI 3 IsShownInSwitchers).
+/// Copied from explorer's taskbar, removed when explorer is gone. Run on every status tick: explorer may restart.
+pub(crate) unsafe fn mirror_taskband() {
+    let name = wide("TaskbandHWND");
+    let ex = find_other("Shell_TrayWnd");
+    let band = if ex.is_null() { null_mut() } else { GetPropW(ex, name.as_ptr()) };
+    if band.is_null() {
+        RemovePropW(HOST.get(), name.as_ptr());
+    } else if GetPropW(HOST.get(), name.as_ptr()) != band {
+        SetPropW(HOST.get(), name.as_ptr(), band);
+    }
+}
+
 pub(crate) unsafe fn tray() -> [HWND; 2] {
     [find_other("Shell_TrayWnd"), find_other("Shell_SecondaryTrayWnd")]
 }

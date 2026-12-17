@@ -1706,7 +1706,15 @@ fn refresh_status() {
         let ok = GetSystemPowerStatus(&mut p) != 0 && p.BatteryFlag & 128 == 0 && p.BatteryLifePercent <= 100;
         BAT.set(if ok { (p.BatteryLifePercent as i32, p.ACLineStatus == 1) } else { (-1, false) });
         read_volume();
+        // At logon explorer may not take appbars yet when the bar registers, and its TaskbarCreated comes for the same
+        // taskbar window, so nothing registered again: explorer then reset the work area to the whole screen every ~3 s
+        // and maximized windows grew under the bar and back. ABM_NEW is a no-op (false) when explorer already has the bar.
+        let bar = BAR.load(Relaxed) as HWND;
+        if !bar.is_null() && appbar_new(bar) {
+            place(bar);
+        }
         keep_work_area();
+        mirror_taskband();
         let up = !find_other("Shell_TrayWnd").is_null();
         if EXPLORER_UP.swap(up, Relaxed) && !up {
             place(BAR.load(Relaxed) as HWND); // Explorer (started for Settings) is gone and took the reserved strip with it
@@ -3473,13 +3481,15 @@ unsafe fn bar_layout(hwnd: HWND) -> Layout {
 }
 
 /// Registers the bar as an appbar with explorer (again after explorer restarts: its list starts empty).
-unsafe fn appbar_new(hwnd: HWND) {
+/// True when explorer took it now; false when it already had it (or there is no explorer).
+unsafe fn appbar_new(hwnd: HWND) -> bool {
     let mut ab: APPBARDATA = zeroed();
     ab.cbSize = size_of::<APPBARDATA>() as u32;
     ab.hWnd = hwnd;
     ab.uCallbackMessage = CALLBACK;
-    SHAppBarMessage(ABM_NEW, &mut ab);
+    let added = SHAppBarMessage(ABM_NEW, &mut ab) != 0;
     EXP_TRAY.set(tray()[0]);
+    added
 }
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -3500,6 +3510,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
     if msg != 0 && msg == TB_MSG.get() {
         // also our own announce(): act only when explorer's taskbar is a new window (explorer restarted / came back)
         let t = tray()[0];
+        mirror_taskband(); // at once, not on the next tick: apps starting with explorer query the taskbar right away
         if !t.is_null() && t != EXP_TRAY.get() {
             appbar_new(hwnd);
             hide_taskbar();
@@ -3910,6 +3921,7 @@ fn main() {
         let tc = wide("Shell_TrayWnd");
         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(tray_proc), hInstance: hi, lpszClassName: tc.as_ptr(), ..zeroed() });
         HOST.set(CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE, tc.as_ptr(), null(), WS_POPUP, 0, 0, 0, 0, null_mut(), null_mut(), hi, null()));
+        mirror_taskband();
         // The bar may run elevated while apps and explorer do not; UIPI would drop their messages to us (icon data, appbar callbacks).
         ChangeWindowMessageFilterEx(HOST.get(), WM_COPYDATA, MSGFLT_ALLOW, null_mut());
         ChangeWindowMessageFilterEx(hwnd, CALLBACK, MSGFLT_ALLOW, null_mut());
