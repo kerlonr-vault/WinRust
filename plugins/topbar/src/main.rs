@@ -34,6 +34,7 @@ mod thumbs;
 mod media;
 mod mixer;
 mod order;
+mod instalar;
 use {icons::*, tray::*, status::*, run::*, shot::*, lang::*, settings::*};
 use windows::{
     Win32::{
@@ -3771,6 +3772,9 @@ unsafe fn preview_bar() {
 }
 
 fn main() {
+    if instalar::requested() {
+        return instalar::main();
+    }
     unsafe {
         if std::env::args().any(|a| a == "--restore") {
             show_taskbar(saved_taskbar_state().unwrap_or(ABS_ALWAYSONTOP as usize));

@@ -782,6 +782,7 @@ name = "topbar"
 version = "0.1.0"
 dependencies = [
  "embed-resource",
+ "sha2",
  "windows",
  "windows-sys",
  "winrust-common",
