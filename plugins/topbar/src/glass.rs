@@ -261,7 +261,7 @@ unsafe fn wallpaper(x: i32, y: i32, w: i32, h: i32) -> Option<Backdrop> {
         GdipDisposeImage(img as *mut GpImage);
     }
     let px = if line_icons() {
-        clear(d.pixels(), pal().bg, liquid_tone(i18n::style::bar_opacity())) // Liquid Glass: see-through, bent at the edges
+        clear(d.pixels(), liquid_tone(i18n::style::bar_opacity())) // Liquid Glass: see-through, bent at the edges
     } else {
         frost(d.pixels(), w as usize, h as usize, pal().bg, strength(), 0.25) // the wallpaper has its own colour
     };
@@ -269,24 +269,38 @@ unsafe fn wallpaper(x: i32, y: i32, w: i32, h: i32) -> Option<Backdrop> {
     Some(Backdrop { x, y, w, h, px })
 }
 
-/// The Liquid Glass backdrop: the wallpaper kept sharp (the lens at the edges bends it), only toned toward the bar's colour by
-/// `k`, its light parts held down a little so light text stays readable on it.
-fn clear(src: &[u32], tint: u32, k: f32) -> Vec<u32> {
-    let t = swap(tint);
-    let t = [(t >> 16 & 255) as f32, (t >> 8 & 255) as f32, (t & 255) as f32];
+/// How dark, at most, the Liquid Glass lets the wallpaper under it be on average (0..255 luma): the bar's text is light.
+const LIQUID_LUMA: f32 = 105.0;
+
+fn luma(c: [f32; 3]) -> f32 {
+    0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2]
+}
+
+/// The Liquid Glass backdrop: the wallpaper kept sharp (the lens at the edges bends it) and fitted to it: a dark wallpaper
+/// shows as it is, a light one is dimmed just enough for the bar's light text, and `k` tones it toward its own average colour.
+fn clear(src: &[u32], k: f32) -> Vec<u32> {
+    let rgb = |p: u32| [(p >> 16 & 255) as f32, (p >> 8 & 255) as f32, (p & 255) as f32];
+    let n = src.len().max(1) as f32;
+    let avg = src.iter().fold([0f32; 3], |a, &p| {
+        let c = rgb(p);
+        [a[0] + c[0] / n, a[1] + c[1] / n, a[2] + c[2] / n]
+    });
+    let dim = (LIQUID_LUMA / luma(avg).max(1.0)).min(1.0);
+    let tint = avg.map(|v| v * dim * 0.55); // the wallpaper's own colour, deeper
     src.iter()
         .map(|&p| {
-            let c = [(p >> 16 & 255) as f32, (p >> 8 & 255) as f32, (p & 255) as f32];
-            let hold = 1.0 - 0.3 * (0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2]) / 255.0;
-            let v: Vec<u32> = (0..3).map(|i| (c[i] * hold + (t[i] - c[i] * hold) * k).clamp(0.0, 255.0) as u32).collect();
+            let c = rgb(p);
+            // a bright spot (a cloud, a lamp) is held down a little more than the rest, so it does not swallow the text
+            let hold = dim * (1.0 - 0.15 * (luma(c) / 255.0));
+            let v = (0..3).map(|i| (c[i] * hold + (tint[i] - c[i] * hold) * k).clamp(0.0, 255.0) as u32).collect::<Vec<_>>();
             v[0] << 16 | v[1] << 8 | v[2]
         })
         .collect()
 }
 
-/// How much the Liquid Glass tones its backdrop: almost clear at the lowest opacity (30 %), smoky at 100 %.
+/// How much the Liquid Glass tones its backdrop: clear at the lowest opacity (30 %), smoky at 100 %.
 fn liquid_tone(opacity: u8) -> f32 {
-    0.06 + 0.6 * (opacity as f32 - 30.0).clamp(0.0, 70.0) / 70.0
+    0.7 * (opacity as f32 - 30.0).clamp(0.0, 70.0) / 70.0
 }
 
 /// The bar's transparency setting as the alpha of its glass: 100 % = solid glass, 30 % (the lowest) = only the wallpaper.
@@ -322,9 +336,9 @@ pub(crate) unsafe fn compose(d: &Dib, back: Option<&Backdrop>, x: i32, y: i32, s
     for (j, row) in px.chunks_exact_mut(w).enumerate().take(h) {
         let fy = j as f32 + 0.5;
         let down = ((fy - t) / (b - t)).clamp(0.0, 1.0);
-        let sheen = (255.0 * 0.05 * (1.0 - (fy - t) / sheen_h).clamp(0.0, 1.0)) as u32;
+        let sheen = if liquid { 0 } else { (255.0 * 0.05 * (1.0 - (fy - t) / sheen_h).clamp(0.0, 1.0)) as u32 };
         // the rim catches the light from above: Liquid Glass has a bright specular top edge, a dimmer one below
-        let rim = 255.0 * if liquid { 0.62 - 0.44 * down } else { 0.30 - 0.20 * down };
+        let rim = if liquid { 0.0 } else { 255.0 * (0.30 - 0.20 * down) }; // Liquid Glass: no drawn outline, the lens is the edge
         let near_row = fy < t + slab.rad || fy > b - slab.rad;
         let line = back.and_then(|g| {
             let gy = (y + j as i32 - g.y).clamp(0, g.h - 1);
@@ -352,7 +366,7 @@ pub(crate) unsafe fn compose(d: &Dib, back: Option<&Backdrop>, x: i32, y: i32, s
                         let sy = (y + (fy - vy / len * push) as i32 - g.y).clamp(0, g.h - 1);
                         base = g.px.get((sy * g.w + sx) as usize).copied().unwrap_or(base) | 0xFF00_0000;
                     }
-                    lit = 255.0 * 0.16 * s * (1.0 - down);
+                    lit = 255.0 * 0.05 * s * (1.0 - down); // a faint catch of light, not an outline
                 }
             }
             let mut c = laid(layer(*p & 0xFF_FFFF, key), lighten(base, sheen + lit as u32), glass);
@@ -422,7 +436,7 @@ fn laid(l: u32, base: u32, glass: u32) -> u32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{frost, glass_alpha, laid, layer, swap};
+    use super::{clear, frost, glass_alpha, laid, layer, luma, swap, LIQUID_LUMA};
 
     #[test]
     fn paint_over_its_own_background_is_unchanged() {
@@ -451,6 +465,15 @@ mod tests {
                 assert!([16, 8, 0].iter().all(|s| q >> s & 255 <= q >> 24), "{p:06X} -> {q:08X}");
             }
         }
+    }
+
+    #[test]
+    fn liquid_glass_dims_a_light_wallpaper_and_leaves_a_dark_one() {
+        let l = |p: u32| luma([(p >> 16 & 255) as f32, (p >> 8 & 255) as f32, (p & 255) as f32]);
+        let light = clear(&vec![0xF0E8D8; 64], 0.0);
+        assert!(l(light[0]) <= LIQUID_LUMA + 1.0, "light text stays readable: {}", l(light[0]));
+        let dark = clear(&vec![0x203040; 64], 0.0);
+        assert!(l(dark[0]) > l(0x203040) * 0.9, "a dark wallpaper shows nearly as it is");
     }
 
     #[test]
