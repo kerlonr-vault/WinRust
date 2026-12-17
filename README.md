@@ -1,3 +1,5 @@
+> **Delphos fork (pt-BR):** this repository adds the Delphos look to the WinRust bar and keeps Microsoft Store and WinUI apps opening while it runs. Two-click install: [`instalar-barra-delphos.exe`](https://github.com/kerlonr-vault/WinRust/releases/latest) · details in [delphos/LEIAME.md](delphos/LEIAME.md). Everything below is the upstream WinRust README.
+
 <p align="center"><img src="assets/logo.svg" alt="WinRust" width="140"></p>
 
 <h1 align="center">WinRust</h1>
