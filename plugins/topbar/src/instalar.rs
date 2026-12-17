@@ -35,6 +35,11 @@ fn by_name(stem: &str) -> bool {
     stem.to_lowercase().starts_with("instalar")
 }
 
+/// Started by the setup wizard (delphos\instalador): no console and no message boxes, the exit code reports the result.
+fn wizard() -> bool {
+    env::args().any(|a| a == "--assistente")
+}
+
 pub(crate) fn requested() -> bool {
     env::args().skip(1).any(|a| a == "--instalar") || env::current_exe().ok().and_then(|p| p.file_stem().map(|s| by_name(&s.to_string_lossy()))).unwrap_or(false)
 }
@@ -81,7 +86,11 @@ fn install_winrust(pf: &Path, log: &mut Log) -> Result<(), String> {
         }
         log.say("Download conferido (SHA-256). Instalando o WinRust, pode levar alguns minutos...");
         // its own output goes to this console; it also starts the original bar, replaced right after
-        let st = Command::new(&exe).arg("install").args(COMPONENTS).args(["--lang", "pt", "--yes"]).status().map_err(|e| format!("WinRust.exe: {e}"))?;
+        let mut cmd = Command::new(&exe);
+        if wizard() {
+            cmd.creation_flags(NO_WINDOW); // the wizard shows its own progress
+        }
+        let st = cmd.arg("install").args(COMPONENTS).args(["--lang", "pt", "--yes"]).status().map_err(|e| format!("WinRust.exe: {e}"))?;
         if !st.success() {
             log.say("Aviso: algum componente do WinRust falhou (veja acima). Seguindo com a barra.");
         }
@@ -176,7 +185,10 @@ pub(crate) fn main() {
         }
         return;
     }
-    unsafe { AllocConsole() };
+    let wizard = wizard();
+    if !wizard {
+        unsafe { AllocConsole() };
+    }
     let path = known("ProgramData").map(|p| p.join("WinRust").join("instalar-delphos.log")).ok();
     if let Some(d) = path.as_ref().and_then(|p| p.parent()) {
         let _ = fs::create_dir_all(d);
@@ -186,10 +198,16 @@ pub(crate) fn main() {
     match install(&mut log) {
         Ok(()) => {
             log.say("PRONTO");
+            if wizard {
+                return;
+            }
             message("Barra Delphos instalada e rodando.\n\nPara voltar à barra original: WinRust.exe → Remover tudo, ou delphos\\instalar.ps1 -Desfazer.", MB_ICONINFORMATION);
         }
         Err(e) => {
             log.say(&format!("ERRO: {e}"));
+            if wizard {
+                std::process::exit(1);
+            }
             let at = path.map(|p| p.display().to_string()).unwrap_or_default();
             message(&format!("A instalação não terminou:\n{e}\n\nDetalhes em {at}"), MB_ICONERROR);
         }

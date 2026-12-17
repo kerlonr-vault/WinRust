@@ -7,12 +7,16 @@ com correções para os apps da Microsoft Store e do Windows continuarem abrindo
 
 Precisa de Windows 10 ou 11 de 64 bits e de uma conta de administrador.
 
-## Instalar em dois cliques
+## Instalar
 
-1. Baixe **`instalar-barra-delphos.exe`** da [última release](https://github.com/kerlonr-vault/WinRust/releases/latest).
+1. Baixe **`WinRust-Delphos-Setup.exe`** da [última release](https://github.com/kerlonr-vault/WinRust/releases/latest).
 2. Dê dois cliques nele e aceite o pedido de administrador (UAC).
    O exe não tem assinatura de código, então o SmartScreen pode avisar: clique em **Mais informações → Executar assim mesmo**.
-3. Espere a mensagem **"Barra Delphos instalada e rodando"**. Uma janela mostra o progresso enquanto isso.
+3. Siga o assistente: **Avançar → Instalar**. No fim ele mostra **"Barra Delphos instalada"**.
+
+![Assistente de instalação](../docs/screenshots/delphos-instalador.png)
+
+Sem o assistente, `instalar-barra-delphos.exe` faz a mesma instalação com uma janela de console e caixas de mensagem.
 
 Se o PC ainda não tem o WinRust, o instalador baixa o WinRust oficial v0.5.8 antes. Isso leva alguns minutos.
 
@@ -34,7 +38,7 @@ O registro de cada instalação fica em `%ProgramData%\WinRust\instalar-delphos.
 O SHA-256 de cada arquivo está na página da release. No PowerShell:
 
 ```powershell
-Get-FileHash .\instalar-barra-delphos.exe
+Get-FileHash .\WinRust-Delphos-Setup.exe
 ```
 
 `instalar-barra-delphos.exe` e `topbar.exe` são o mesmo arquivo. O nome decide o que ele faz: começando por `instalar`, ele instala; como `topbar.exe`, é a barra.
@@ -106,12 +110,14 @@ Se aparecer `ERRO: ... nao confere com o hash`, o arquivo da release não é o d
 | `instalar-tudo.ps1` | PC novo pelo PowerShell: instala o WinRust oficial, se faltar, e troca a barra. `-Verificar` só baixa e confere |
 | `hashes.txt` | SHA-256 do que o `instalar-tudo.ps1` baixa |
 | `../plugins/topbar/src/instalar.rs` | O instalador de dois cliques, dentro da própria barra |
+| `instalador/` | O assistente (Inno Setup): `WinRust-Delphos.iss`, a arte e o `arte.py` que a desenha |
 
 Publicar uma versão nova da barra:
 
-1. `delphos\compilar.ps1`.
+1. `delphos\instalador\compilar.ps1 -Versao N`: roda o `delphos\compilar.ps1` e gera `dist\WinRust-Delphos-Setup.exe`.
+   Precisa do Inno Setup 6: `winget install JRSoftware.InnoSetup --scope user`.
 2. Atualize a linha `topbar.exe` de `hashes.txt` com o SHA-256 do `delphos\topbar.exe` e a URL da release em `instalar-tudo.ps1`, no mesmo commit.
-3. Na release, anexe o mesmo arquivo duas vezes: como `topbar.exe` e como `instalar-barra-delphos.exe`.
+3. Na release, anexe `dist\WinRust-Delphos-Setup.exe` e o `delphos\topbar.exe` duas vezes: como `topbar.exe` e como `instalar-barra-delphos.exe`.
 
 Outras notas:
 
