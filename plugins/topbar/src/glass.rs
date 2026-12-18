@@ -260,47 +260,9 @@ unsafe fn wallpaper(x: i32, y: i32, w: i32, h: i32) -> Option<Backdrop> {
         }
         GdipDisposeImage(img as *mut GpImage);
     }
-    let px = if line_icons() {
-        clear(d.pixels(), liquid_tone(i18n::style::bar_opacity())) // Liquid Glass: see-through, bent at the edges
-    } else {
-        frost(d.pixels(), w as usize, h as usize, pal().bg, strength(), 0.25) // the wallpaper has its own colour
-    };
+    let px = frost(d.pixels(), w as usize, h as usize, pal().bg, strength(), 0.25); // the wallpaper has its own colour
     d.free();
     Some(Backdrop { x, y, w, h, px })
-}
-
-/// How dark, at most, the Liquid Glass lets the wallpaper under it be on average (0..255 luma): the bar's text is light.
-const LIQUID_LUMA: f32 = 105.0;
-
-fn luma(c: [f32; 3]) -> f32 {
-    0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2]
-}
-
-/// The Liquid Glass backdrop: the wallpaper kept sharp (the lens at the edges bends it) and fitted to it: a dark wallpaper
-/// shows as it is, a light one is dimmed just enough for the bar's light text, and `k` tones it toward its own average colour.
-fn clear(src: &[u32], k: f32) -> Vec<u32> {
-    let rgb = |p: u32| [(p >> 16 & 255) as f32, (p >> 8 & 255) as f32, (p & 255) as f32];
-    let n = src.len().max(1) as f32;
-    let avg = src.iter().fold([0f32; 3], |a, &p| {
-        let c = rgb(p);
-        [a[0] + c[0] / n, a[1] + c[1] / n, a[2] + c[2] / n]
-    });
-    let dim = (LIQUID_LUMA / luma(avg).max(1.0)).min(1.0);
-    let tint = avg.map(|v| v * dim * 0.55); // the wallpaper's own colour, deeper
-    src.iter()
-        .map(|&p| {
-            let c = rgb(p);
-            // a bright spot (a cloud, a lamp) is held down a little more than the rest, so it does not swallow the text
-            let hold = dim * (1.0 - 0.15 * (luma(c) / 255.0));
-            let v = (0..3).map(|i| (c[i] * hold + (tint[i] - c[i] * hold) * k).clamp(0.0, 255.0) as u32).collect::<Vec<_>>();
-            v[0] << 16 | v[1] << 8 | v[2]
-        })
-        .collect()
-}
-
-/// How much the Liquid Glass tones its backdrop: clear at the lowest opacity (30 %), smoky at 100 %.
-fn liquid_tone(opacity: u8) -> f32 {
-    0.7 * (opacity as f32 - 30.0).clamp(0.0, 70.0) / 70.0
 }
 
 /// The bar's transparency setting as the alpha of its glass: 100 % = solid glass, 30 % (the lowest) = only the wallpaper.
@@ -316,9 +278,8 @@ pub(crate) unsafe fn compose_bar(d: &Dib, slab: Slab) {
         let made = wallpaper(0, y, d.w, d.h).map(|b| (key, b));
         BAR_GLASS.set(made);
     }
-    // Liquid Glass always shows its backdrop (it is what the lens bends): the opacity setting tones it instead (`liquid_tone`)
-    let glass = if slab.lens > 0.0 { 255 } else { glass_alpha(i18n::style::bar_opacity()) };
-    BAR_GLASS.with_borrow(|g| compose(d, g.as_ref().map(|g| &g.1), 0, y, slab, glass));
+    // at the lowest opacity the backdrop is left out: what is behind the bar shows itself, live (Wallpaper Engine too)
+    BAR_GLASS.with_borrow(|g| compose(d, g.as_ref().map(|g| &g.1), 0, y, slab, glass_alpha(i18n::style::bar_opacity())));
 }
 
 /// Turns a picture painted on the flat background colour into a glass slab at screen position (x, y): the background becomes
@@ -436,7 +397,7 @@ fn laid(l: u32, base: u32, glass: u32) -> u32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{clear, frost, glass_alpha, laid, layer, luma, swap, LIQUID_LUMA};
+    use super::{frost, glass_alpha, laid, layer, swap};
 
     #[test]
     fn paint_over_its_own_background_is_unchanged() {
@@ -465,15 +426,6 @@ mod tests {
                 assert!([16, 8, 0].iter().all(|s| q >> s & 255 <= q >> 24), "{p:06X} -> {q:08X}");
             }
         }
-    }
-
-    #[test]
-    fn liquid_glass_dims_a_light_wallpaper_and_leaves_a_dark_one() {
-        let l = |p: u32| luma([(p >> 16 & 255) as f32, (p >> 8 & 255) as f32, (p & 255) as f32]);
-        let light = clear(&vec![0xF0E8D8; 64], 0.0);
-        assert!(l(light[0]) <= LIQUID_LUMA + 1.0, "light text stays readable: {}", l(light[0]));
-        let dark = clear(&vec![0x203040; 64], 0.0);
-        assert!(l(dark[0]) > l(0x203040) * 0.9, "a dark wallpaper shows nearly as it is");
     }
 
     #[test]
