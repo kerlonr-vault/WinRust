@@ -60,7 +60,7 @@ try {
 
     # mesmas preferencias da barra, so onde ainda nao ha escolha feita
     $cfg = "$env:ProgramData\WinRust"
-    $prefs = @{ 'lang' = 'pt'; 'side' = 'bottom'; 'bar-opacity' = '85'; 'bar-size' = '1'; 'autohide' = '0'; 'align-left' = '0' }
+    $prefs = @{ 'lang' = 'pt'; 'side' = 'bottom'; 'bar-opacity' = '30'; 'bar-size' = '1'; 'autohide' = '0'; 'align-left' = '0' }
     foreach ($k in $prefs.Keys) { if (-not (Test-Path "$cfg\$k.txt")) { Set-Content "$cfg\$k.txt" $prefs[$k] -NoNewline -Encoding ascii } }
 
     Start-Sleep 3
