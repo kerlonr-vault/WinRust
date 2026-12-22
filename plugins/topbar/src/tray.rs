@@ -12,17 +12,14 @@ pub(crate) unsafe fn find_other(class: &str) -> HWND {
     }
 }
 
-/// ITaskbarList::HrInit reads "TaskbandHWND" off the first Shell_TrayWnd, which is our host: without explorer's value there
-/// it fails with E_NOTIMPL, and apps that set taskbar/Alt+Tab state crash at launch (Muse, WinUI 3 IsShownInSwitchers).
-/// Copied from explorer's taskbar, removed when explorer is gone. Run on every status tick: explorer may restart.
+/// ITaskbarList::HrInit reads "TaskbandHWND" off the first Shell_TrayWnd, which is our host: without a value there it fails
+/// with E_NOTIMPL, and apps that set taskbar/Alt+Tab state crash at launch (Muse, WinUI 3 IsShownInSwitchers). It names the
+/// host itself, not explorer's task band: ITaskbarList3 then talks to us, and an app's unread badge (SetOverlayIcon) reaches
+/// the bar instead of explorer's hidden taskbar (badge.rs). Run on every status tick: a restarted explorer must not take it.
 pub(crate) unsafe fn mirror_taskband() {
     let name = wide("TaskbandHWND");
-    let ex = find_other("Shell_TrayWnd");
-    let band = if ex.is_null() { null_mut() } else { GetPropW(ex, name.as_ptr()) };
-    if band.is_null() {
-        RemovePropW(HOST.get(), name.as_ptr());
-    } else if GetPropW(HOST.get(), name.as_ptr()) != band {
-        SetPropW(HOST.get(), name.as_ptr(), band);
+    if GetPropW(HOST.get(), name.as_ptr()) != HOST.get() {
+        SetPropW(HOST.get(), name.as_ptr(), HOST.get());
     }
 }
 
@@ -105,6 +102,10 @@ pub(crate) unsafe fn tray_msg(d: &[u8]) {
 }
 
 pub(crate) unsafe extern "system" fn tray_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if msg == crate::badge::SET_OVERLAY {
+        crate::badge::set_overlay(wp as HWND, lp as HICON);
+        return 0;
+    }
     if msg == WM_COPYDATA {
         let c = &*(lp as *const Cds);
         if c.dw == 1 && c.cb >= 964 {

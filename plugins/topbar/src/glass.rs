@@ -83,6 +83,20 @@ impl Dib {
         GdipDisposeImage(img as *mut GpImage);
         done
     }
+    /// Draws with GDI+ straight on the picture: what it paints keeps its own alpha (GDI would leave it see-through).
+    pub(crate) unsafe fn gdip(&self, f: impl FnOnce(*mut windows_sys::Win32::Graphics::GdiPlus::GpGraphics)) {
+        GdiFlush();
+        let (mut img, mut g): (*mut GpBitmap, *mut windows_sys::Win32::Graphics::GdiPlus::GpGraphics) = (null_mut(), null_mut());
+        // 0x000E_200B: PixelFormat32bppPARGB
+        if GdipCreateBitmapFromScan0(self.w, self.h, self.w * 4, 0x000E_200B, self.bits as *const u8, &mut img) != 0 || img.is_null() {
+            return;
+        }
+        if GdipGetImageGraphicsContext(img as *mut GpImage, &mut g) == 0 && !g.is_null() {
+            f(g);
+            windows_sys::Win32::Graphics::GdiPlus::GdipDeleteGraphics(g);
+        }
+        GdipDisposeImage(img as *mut GpImage);
+    }
     pub(crate) unsafe fn free(self) {
         DeleteDC(self.dc);
         DeleteObject(self.bmp);

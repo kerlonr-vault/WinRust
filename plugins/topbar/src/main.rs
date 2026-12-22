@@ -23,6 +23,7 @@ mod clip;
 mod icons;
 mod fly;
 mod glass;
+mod badge;
 mod quick;
 mod tray;
 mod status;
@@ -2563,6 +2564,7 @@ unsafe fn paint(hwnd: HWND) {
     let [f_txt, f_small, f_glyph, f_bold] = bar_fonts();
     let of = SelectObject(dc, f_txt);
     let mut icons: Vec<(HICON, f32, f32, f32)> = vec![];
+    let mut marks: Vec<(f32, f32, f32, badge::Mark)> = vec![]; // unread counts, drawn over the icons
 
     'horiz: {
 
@@ -2657,11 +2659,33 @@ unsafe fn paint(hwnd: HWND) {
             let (pop, rise) = if line_icons() { (bounce(i as i32, hot == i as i32 || held.is_some()), (1.0 - appear(key)).max(0.0)) } else { (0.0, 0.0) };
             let lift = lift + pop * sc(3) as f32 - rise * sc(12) as f32;
             if !ic.is_null() {
+                // the app's unread badge: the overlay icon it set (on the lower right, like the taskbar), else its Store badge
+                let over = badge::overlay_for(&b.wins);
+                let mark = if over.is_null() { badge::mark_for(&b.wins, &b.pin.map_or(String::new(), |p| PINS.with_borrow(|pins| pins.get(p).map_or(String::new(), |p| p.aumid.clone())))) } else { None };
                 if glassy.is_some() {
                     let k = icon_px().min(l.bw - sc(6)) as f32 * (1.0 + 0.07 * pop) * (1.0 - 0.16 * press_spring(i as i32)) * (0.55 + 0.45 * appear(key));
-                    icons.push((ic, x as f32 + l.bw as f32 / 2.0, (top + bot) as f32 / 2.0 - lift, k)); // after the glass: it would take an icon's dark parts for a thin layer
+                    let (cx, cy) = (x as f32 + l.bw as f32 / 2.0, (top + bot) as f32 / 2.0 - lift);
+                    icons.push((ic, cx, cy, k)); // after the glass: it would take an icon's dark parts for a thin layer
+                    if !over.is_null() {
+                        icons.push((over, cx + k * 0.3, cy + k * 0.3, k * 0.6));
+                    }
+                    if let Some(m) = mark {
+                        marks.push((cx, cy, k, m));
+                    }
                 } else {
-                    DrawIconEx(dc, x + (l.bw - isz) / 2, mid - isz / 2 - sc(2) - lift as i32, ic, isz, isz, 0, null_mut(), DI_NORMAL);
+                    let (ix, iy) = (x + (l.bw - isz) / 2, mid - isz / 2 - sc(2) - lift as i32);
+                    DrawIconEx(dc, ix, iy, ic, isz, isz, 0, null_mut(), DI_NORMAL);
+                    if !over.is_null() {
+                        let d = (isz * 3 / 5).max(1);
+                        DrawIconEx(dc, ix + isz - d, iy + isz - d, over, d, d, 0, null_mut(), DI_NORMAL);
+                    }
+                    if let Some(m) = mark {
+                        let mut g: *mut GpGraphics = null_mut();
+                        if GdipCreateFromHDC(dc, &mut g) == 0 && !g.is_null() {
+                            badge::draw(g, (ix + isz / 2) as f32, (iy + isz / 2) as f32, isz as f32, m);
+                            GdipDeleteGraphics(g);
+                        }
+                    }
                 }
             }
             if !b.wins.is_empty() {
@@ -2801,6 +2825,9 @@ unsafe fn paint(hwnd: HWND) {
         glass::compose_bar(&d, glass::Slab { r: slab, rad: sc(BAR_RAD) as f32, lens: sc(LENS) as f32, light });
         for &(ic, x, y, k) in &icons {
             d.icon(ic, x, y, k);
+        }
+        if !marks.is_empty() {
+            d.gdip(|g| marks.iter().for_each(|&(x, y, k, m)| badge::draw(g, x, y, k, m)));
         }
         glass::per_pixel(hwnd, true);
         glass::present(hwnd, &d, 255);
@@ -3641,6 +3668,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             refresh_status();
             if TICK.get() % 5 == 0 {
                 refresh_windows(); // safety net for a window event the hook did not report
+                badge::prune();
+            }
+            if badge::refresh() {
+                InvalidateRect(hwnd, null(), 0); // a Store app's unread count changed
             }
             fs_update(hwnd); // style switches (auto-hide, dock) take effect without a window event
             repaint_if_changed(hwnd, true);
@@ -3988,6 +4019,7 @@ fn main() {
         mirror_taskband();
         // The bar may run elevated while apps and explorer do not; UIPI would drop their messages to us (icon data, appbar callbacks).
         ChangeWindowMessageFilterEx(HOST.get(), WM_COPYDATA, MSGFLT_ALLOW, null_mut());
+        ChangeWindowMessageFilterEx(HOST.get(), badge::SET_OVERLAY, MSGFLT_ALLOW, null_mut()); // unread badges of unelevated apps
         ChangeWindowMessageFilterEx(hwnd, CALLBACK, MSGFLT_ALLOW, null_mut());
         ChangeWindowMessageFilterEx(hwnd, TB_MSG.get(), MSGFLT_ALLOW, null_mut()); // explorer restarted (it runs unelevated)
         // files dragged from a normal-rights app onto the (elevated) bar: Start button = add to Start, elsewhere = pin
