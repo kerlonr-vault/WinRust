@@ -21,7 +21,7 @@ const WINRUST_URL: &str = "https://github.com/Lemxy/WinRust/releases/download/v0
 const WINRUST_SHA256: &str = "71956dee41e9dffea4fb0a6dca06f73d60803c864e2c0dc2552f1227e142e5de";
 const COMPONENTS: [&str; 6] = ["rust-search", "rtaskmgr-win32", "topbar", "wiztree", "photoview", "rust-settings"];
 /// Bar preferences written only where no choice was made yet (same as instalar-tudo.ps1).
-const PREFS: [(&str, &str); 6] = [("lang.txt", "pt"), ("side.txt", "bottom"), ("bar-opacity.txt", "85"), ("bar-size.txt", "1"), ("autohide.txt", "0"), ("align-left.txt", "0")];
+const PREFS: [(&str, &str); 6] = [("lang.txt", "pt"), ("side.txt", "bottom"), ("bar-opacity.txt", "30"), ("bar-size.txt", "1"), ("autohide.txt", "0"), ("align-left.txt", "0")];
 /// Task priority 4 (normal): the scheduler's default 7 leaves the bar, and every app it opens, below normal.
 const PRIORITY: &str = "foreach($n in 'topbar','rs-launcher'){try{$t=Get-ScheduledTask -TaskName $n -ErrorAction Stop;$t.Settings.Priority=4;Set-ScheduledTask -InputObject $t -ErrorAction Stop|Out-Null}catch{}}";
 const NO_WINDOW: u32 = 0x0800_0000;
@@ -113,7 +113,9 @@ fn style(log: &mut Log) -> Result<(), String> {
     }
     fs::write(f("style.txt"), "delphos").map_err(|e| e.to_string())?;
     for (n, v) in PREFS {
-        if !f(n).exists() {
+        // 85 was the default before the Liquid Glass bar: a PC still on it (never changed) gets the clear glass too
+        let old_default = n == "bar-opacity.txt" && fs::read_to_string(f(n)).is_ok_and(|s| s.trim() == "85");
+        if !f(n).exists() || old_default {
             fs::write(f(n), v).map_err(|e| e.to_string())?;
         }
     }

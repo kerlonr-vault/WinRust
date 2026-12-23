@@ -8,7 +8,7 @@ $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = 'Tls12'
 
 $oficial = 'https://github.com/Lemxy/WinRust/releases/download/v0.5.8/WinRust.exe'
-$barra = 'https://github.com/kerlonr-vault/WinRust/releases/download/delphos-barra-3/topbar.exe'
+$barra = 'https://github.com/kerlonr-vault/WinRust/releases/download/delphos-barra-4/topbar.exe'
 $componentes = 'rust-search', 'rtaskmgr-win32', 'topbar', 'wiztree', 'photoview', 'rust-settings'
 $tmp = "$env:LOCALAPPDATA\winrust-delphos"
 $hashes = @{}
@@ -60,7 +60,7 @@ try {
 
     # mesmas preferencias da barra, so onde ainda nao ha escolha feita
     $cfg = "$env:ProgramData\WinRust"
-    $prefs = @{ 'lang' = 'pt'; 'side' = 'bottom'; 'bar-opacity' = '85'; 'bar-size' = '1'; 'autohide' = '0'; 'align-left' = '0' }
+    $prefs = @{ 'lang' = 'pt'; 'side' = 'bottom'; 'bar-opacity' = '30'; 'bar-size' = '1'; 'autohide' = '0'; 'align-left' = '0' }
     foreach ($k in $prefs.Keys) { if (-not (Test-Path "$cfg\$k.txt")) { Set-Content "$cfg\$k.txt" $prefs[$k] -NoNewline -Encoding ascii } }
 
     Start-Sleep 3
