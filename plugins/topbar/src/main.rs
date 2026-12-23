@@ -3857,6 +3857,10 @@ unsafe fn preview_bar() {
         PTR.set((x, true));
         HOT.set(hit(h, x, bar_h() / 2));
     }
+    // TOPBAR_MARK=appid=count: a badge to look at ("5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App=3"; 0 = a dot)
+    if let Some((id, n)) = std::env::var("TOPBAR_MARK").ok().as_deref().and_then(|v| v.rsplit_once('=')) {
+        badge::fake(id, n.parse().map_or(badge::Mark::Dot, |n| if n == 0 { badge::Mark::Dot } else { badge::Mark::Count(n) }));
+    }
     apply_opacity(h);
     ShowWindow(h, SW_SHOWNOACTIVATE);
     RedrawWindow(h, null(), null_mut(), RDW_INVALIDATE | RDW_UPDATENOW);

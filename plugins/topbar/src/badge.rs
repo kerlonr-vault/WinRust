@@ -91,6 +91,11 @@ pub(crate) unsafe fn mark_for(wins: &[HWND], pin_id: &str) -> Option<Mark> {
     }))
 }
 
+/// For screenshots (`--preview bar`): app `id` shows badge `m`.
+pub(crate) fn fake(id: &str, m: Mark) {
+    BADGES.with_borrow_mut(|b| b.push((id.to_lowercase(), m)));
+}
+
 /// The app id of window `w`'s package (lower case), "" for a program that is not packaged. Remembered per window.
 unsafe fn app_of(w: HWND) -> String {
     if let Some(id) = APP_OF.with_borrow(|m| m.get(&(w as isize)).cloned()) {
@@ -123,45 +128,43 @@ pub(crate) fn label(n: u32) -> String {
     if n > 99 { "99+".into() } else { n.to_string() }
 }
 
-/// Paints badge `m` on the top right corner of an app icon centered on (cx, cy), `size` px wide: a red pill with the count
-/// in white (the taskbar's look), or a red dot. A thin ring in the bar's colour keeps it apart from the icon under it.
+/// Paints badge `m` on the top right corner of an app icon centered on (cx, cy), `size` px wide: a small pill in the
+/// accent colour with the count in dark ink, its middle right on the icon's corner, or a dot when there is no number.
 pub(crate) unsafe fn draw(g: *mut GpGraphics, cx: f32, cy: f32, size: f32, m: Mark) {
     GdipSetSmoothingMode(g, SmoothingModeAntiAlias);
     let argb = |c: u32| 0xFF00_0000 | (c & 0xFF) << 16 | (c & 0xFF00) | (c >> 16 & 0xFF); // COLORREF -> ARGB
+    let (fill, ink) = (argb(pal().accent), 0xFF10_1418);
     let (text, h) = match m {
-        Mark::Count(n) => (label(n), (size * 0.5).max(sc(14) as f32)),
-        Mark::Dot => (String::new(), (size * 0.32).max(sc(8) as f32)),
+        Mark::Count(n) => (label(n), (size * 0.4).max(sc(12) as f32)),
+        Mark::Dot => (String::new(), (size * 0.24).max(sc(6) as f32)),
     };
-    let w = h + (text.chars().count().max(1) - 1) as f32 * h * 0.42;
-    let (r, t) = (cx + size * 0.5 + h * 0.2, cy - size * 0.5 - h * 0.2); // its top right corner, a little past the icon's
-    let pill = |b: *mut GpSolidFill, grow: f32| {
-        let (l, tt, ww, hh) = (r - w - grow, t - grow, w + 2.0 * grow, h + 2.0 * grow);
-        GdipFillEllipse(g, b as *mut GpBrush, l, tt, hh, hh);
-        GdipFillEllipse(g, b as *mut GpBrush, l + ww - hh, tt, hh, hh);
-        if ww > hh {
-            GdipFillRectangle(g, b as *mut GpBrush, l + hh / 2.0, tt, ww - hh, hh);
-        }
-    };
+    let w = h + (text.chars().count().max(1) - 1) as f32 * h * 0.38;
+    // the middle of the pill a touch inside the icon's corner: it reads as the corner's, not as a second icon
+    let (mx, my) = (cx + size * 0.5 - h * 0.18, cy - size * 0.5 + h * 0.18);
+    let (l, t) = (mx + h / 2.0 - w, my - h / 2.0);
     let mut b: *mut GpSolidFill = null_mut();
-    GdipCreateSolidFill(argb(pal().bg), &mut b);
-    pill(b, (h * 0.1).max(1.0));
-    GdipDeleteBrush(b as *mut GpBrush);
-    GdipCreateSolidFill(0xFFE8_3B3B, &mut b);
-    pill(b, 0.0);
+    GdipCreateSolidFill(fill, &mut b);
+    GdipFillEllipse(g, b as *mut GpBrush, l, t, h, h);
+    GdipFillEllipse(g, b as *mut GpBrush, l + w - h, t, h, h);
+    if w > h {
+        GdipFillRectangle(g, b as *mut GpBrush, l + h / 2.0, t, w - h, h);
+    }
     GdipDeleteBrush(b as *mut GpBrush);
     if text.is_empty() {
         return;
     }
     let (mut fam, mut font, mut fmt): (*mut GpFontFamily, *mut GpFont, *mut GpStringFormat) = (null_mut(), null_mut(), null_mut());
-    if GdipCreateFontFamilyFromName(wide("Segoe UI").as_ptr(), null_mut(), &mut fam) == 0 {
-        GdipCreateFont(fam, h * 0.68, 1, UnitPixel, &mut font); // 1 = bold
+    if GdipCreateFontFamilyFromName(wide("Segoe UI Semibold").as_ptr(), null_mut(), &mut fam) == 0
+        || GdipCreateFontFamilyFromName(wide("Segoe UI").as_ptr(), null_mut(), &mut fam) == 0
+    {
+        GdipCreateFont(fam, h * 0.68, 0, UnitPixel, &mut font);
         GdipCreateStringFormat(0, 0, &mut fmt);
         GdipSetStringFormatAlign(fmt, StringAlignmentCenter);
         GdipSetStringFormatLineAlign(fmt, StringAlignmentCenter);
         GdipSetTextRenderingHint(g, TextRenderingHintAntiAliasGridFit);
-        GdipCreateSolidFill(0xFFFF_FFFF, &mut b);
+        GdipCreateSolidFill(ink, &mut b);
         let s = wide(&text);
-        let rc = RectF { X: r - w - h, Y: t, Width: w + 2.0 * h, Height: h };
+        let rc = RectF { X: l - h, Y: t + h * 0.02, Width: w + 2.0 * h, Height: h }; // Segoe sits a hair high in its box
         GdipDrawString(g, s.as_ptr(), -1, font, &rc, fmt, b as *mut GpBrush);
         GdipDeleteBrush(b as *mut GpBrush);
         GdipDeleteStringFormat(fmt);
